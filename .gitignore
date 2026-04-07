@@ -1,0 +1,28 @@
+# 虛擬環境
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+
+# 私密憑證 (絕對禁止上傳!)
+.env
+credentials.json
+token.json
+
+# 本機快取與狀態數據
+chat_memory.json
+seen_articles.json
+last_prices.json
+bot.pid
+*.log
+global_error.log
+bot_startup.log
+
+# 暫存圖表
+temp_chart.png
+
+# 編輯器暫存
+.vscode/
+.idea/
+.DS_Store

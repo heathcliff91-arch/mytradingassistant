@@ -1,0 +1,106 @@
+//@version=5
+strategy("突發爆量自動交易策略-H凱西 v3.2.9 反向掛鉤版", overlay=true, initial_capital=1000000, default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=1)
+
+// ==========================================
+// 🛠️ 核心參數
+// ==========================================
+volLength  = input.int(8, "均量回測長度")
+volMultRth = input.float(7.0, "【盤中】倍數 (RTH)")
+volMultEth = input.float(4.5, "【盤外】倍數 (ETH)")
+
+pricePerc  = input.float(0.015, "價格位移門檻 (%)")
+minVol     = input.int(1200, "成交量地板")
+bodyThres  = input.float(0.3, "K棒實體比例門檻")
+
+// ==========================================
+// 🛡️ 風控與反手 (SAR) 核心
+// ==========================================
+sl_mode    = input.string("Signal Bar Low", "停損防禦模式", options=["Fibo Ratio", "Signal Bar Low"])
+sl_fibo    = input.float(0.682, "Fibo 比例")
+sl_buffer  = input.int(10, "保險緩衝 (Ticks)")
+
+sar_on     = input.bool(true, "【🚨】啟動極速反手 (SAR)")
+tp_perc    = input.float(4.0, "波段停利門檻 (%)")
+
+// ==========================================
+// 🕒 禁區過濾
+// ==========================================
+is_rth      = not na(time("1", "0930-1600:234567", "America/New_York"))
+is_edge_bar = not na(time("1", "0930-0931:234567", "America/New_York")) or not na(time("1", "1559-1601:234567", "America/New_York"))
+
+currMult = is_rth ? volMultRth : volMultEth
+avgVol = ta.sma(volume, volLength)
+
+is_vol_burst = (volume > avgVol * currMult) and (volume > minVol)
+is_price_move = (math.abs(close - close[1]) / close[1] * 100) > pricePerc
+bodyRatio = (high - low) > 0 ? (math.abs(close - open) / (high - low)) : 0
+is_solid_bar = bodyRatio > bodyThres
+
+new_signal = is_vol_burst and is_price_move and is_solid_bar and not is_edge_bar
+long_signal  = new_signal and (close > open)
+short_signal = new_signal and (close < open)
+
+// ==========================================
+// 🛡️ 狀態鎖定與防線更新
+// ==========================================
+var int  sar_count = 0
+var float stop_price = na
+
+if (strategy.position_size == 0)
+    sar_count := 0
+
+in_long  = strategy.position_size > 0
+in_short = strategy.position_size < 0
+
+// 1. 初始化原始防線
+if (long_signal)
+    sar_count := 0
+    stop_price := sl_mode == "Signal Bar Low" ? low - (syminfo.mintick * sl_buffer) : high - (high - low) * sl_fibo
+if (short_signal)
+    sar_count := 0
+    stop_price := sl_mode == "Signal Bar Low" ? high + (syminfo.mintick * sl_buffer) : low + (high - low) * sl_fibo
+
+// 2. 反手瞬間更新防線
+if (ta.change(strategy.position_size) != 0 and not new_signal)
+    sar_count := 1
+    if (in_long)
+        stop_price := low - (syminfo.mintick * sl_buffer)
+    if (in_short)
+        stop_price := high + (syminfo.mintick * sl_buffer)
+
+// ==========================================
+// 🚀 進場與翻轉指令 [⚡ v3.2.9 優先級優化]
+// ==========================================
+if (long_signal)
+    strategy.entry("Long", strategy.long, comment="爆量進多")
+if (short_signal)
+    strategy.entry("Short", strategy.short, comment="爆量進空")
+
+// ==========================================
+// 🎯 [核心優化]：動態分配 Entry (SAR) 或 Exit (SL)
+// ==========================================
+float tp_price_l = strategy.position_avg_price * (1 + tp_perc/100)
+float tp_price_s = strategy.position_avg_price * (1 - tp_perc/100)
+
+// --- 多單處理邏輯 ---
+if (in_long)
+    if (sar_on and sar_count == 0)
+        // 🚨 優化：當需要反手時，這條 entry 指令是唯一的停損翻轉來源
+        strategy.entry("Short", strategy.short, stop=stop_price, comment="多損-反手空")
+        // 同時掛 TP，但 SL 參數暫時給 na，防止 strategy.exit 搶走優先權
+        strategy.exit("TP-L", "Long", limit=tp_price_l, comment_profit="盈離場")
+    else
+        // 正常停損模式 (已反手過)
+        strategy.exit("Exit-L", "Long", limit=tp_price_l, stop=stop_price, comment_loss="損離場", comment_profit="盈離場")
+
+// --- 空單處理邏輯 ---
+if (in_short)
+    if (sar_on and sar_count == 0)
+        strategy.entry("Long", strategy.long, stop=stop_price, comment="空損-反手多")
+        strategy.exit("TP-S", "Short", limit=tp_price_s, comment_profit="盈離場")
+    else
+        strategy.exit("Exit-S", "Short", limit=tp_price_s, stop=stop_price, comment_loss="損離場", comment_profit="盈離場")
+
+// 視覺化
+plot(strategy.position_size != 0 ? stop_price : na, color=color.red, style=plot.style_linebr, title="當前防線")
+plotshape(new_signal, style=shape.triangleup, location=location.belowbar, color=color.yellow, size=size.tiny)

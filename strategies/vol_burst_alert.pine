@@ -1,0 +1,52 @@
+//@version=5
+indicator("凱西 v3.2 爆量全監控雷達-H情報官模式 (1S新聞獵手)", overlay=true)
+
+// ==========================================
+// 📡 核心參數
+// ==========================================
+volLength   = input.int(8, "均量回測長度", minval=1)
+volMultRth  = input.float(12.0, "【盤中】倍數 (RTH)", minval=0.1, step=0.5)
+volMultEth  = input.float(6.5, "【盤外】倍數 (ETH)", minval=0.1, step=0.5)
+
+// 🚨 v3.2 新增：秒級加速度 (針對 1S 極限環境)
+accelMult   = input.float(4.0, "秒級倍數 (跟前一秒比)", minval=1.0, step=0.1)
+
+pricePerc   = input.float(0.06, "價格位移門檻 (%)", step=0.01)
+minVol      = input.int(1800, "成交量地板", minval=1)
+bodyThres   = input.float(0.3, "K棒實體比例門檻", minval=0, maxval=1, step=0.05)
+
+// 🕒 v3.2 新增：通知冷卻 (防止同一波新聞洗屏)
+cooldown_sec = input.int(180, "通報冷卻期 (秒)", minval=0)
+
+// ==========================================
+// 🕒 自動判定【盤中/盤外】
+// ==========================================
+is_rth = not na(time("1", "0930-1600:234567", "America/New_York"))
+is_edge_bar = not na(time("1", "0930-0932:234567", "America/New_York")) or not na(time("1", "1559-1601:234567", "America/New_York"))
+
+currMult = is_rth ? volMultRth : volMultEth
+avgVol = ta.sma(volume, volLength)
+
+// 🔍 爆量訊號核心邏輯 (v3.2 強化版)
+is_vol_burst = (volume > avgVol * currMult) and (volume > minVol)
+is_accelerated = (volume > volume[1] * accelMult) // 👈 瞬間衝擊力判斷
+is_price_move = (math.abs(close - close[1]) / close[1] * 100) > pricePerc
+bodyRatio = (high - low) > 0 ? (math.abs(close - open) / (high - low)) : 0
+is_solid_bar = bodyRatio > bodyThres
+
+// 總訊號判定
+main_signal = is_vol_burst and is_accelerated and is_price_move and is_solid_bar and not is_edge_bar
+
+// --- 冷卻期控制 ---
+var int last_alert_time = 0
+bool can_alert = (time - last_alert_time) > (cooldown_sec * 1000)
+
+if (main_signal and can_alert)
+    last_alert_time := time
+    label.new(bar_index, high, text="🚨 [NEWS]\n" + str.tostring(close), color=close > open ? color.green : color.red, textcolor=color.white, style=label.style_label_down)
+    // 格式化訊息，方便優化器讀取
+    alert("{ \"symbol\": \"" + syminfo.ticker + "\", \"price\": " + str.tostring(close) + ", \"vol_ratio\": " + str.tostring(volume / avgVol) + ", \"message\": \"[凱西情報] 發現垂直爆量衝擊！請立即搜尋新聞\" }", alert.freq_once_per_bar)
+
+// --- 視覺化背景標記 ---
+bgcolor(main_signal ? color.new(color.yellow, 85) : na)
+plot(volume / avgVol, color=color.purple, title="爆量倍數", display=display.data_window)

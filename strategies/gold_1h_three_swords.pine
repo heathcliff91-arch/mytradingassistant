@@ -1,0 +1,59 @@
+//@version=5
+strategy("三刀流-黃金1H趨勢策略", overlay=true, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, commission_type=strategy.commission.cash_per_order, commission_value=0.5)
+
+// --- 參數設定 (Heath 老闆 專屬黃金 GC 參數) ---
+fast_len = input.int(8, "快線週期 (Fast EMA)", minval=1)
+mid_len  = input.int(15, "中線週期 (Mid EMA)", minval=1)
+slow_len = input.int(30, "慢線週期 (Slow EMA)", minval=1)
+
+// --- 指標計算 ---
+ema_fast = ta.ema(close, fast_len)
+ema_mid  = ta.ema(close, mid_len)
+ema_slow = ta.ema(close, slow_len)
+
+// --- 多空排列邏輯 ---
+// 多頭排列：快 > 中 > 慢
+bullish_alignment = ema_fast > ema_mid and ema_mid > ema_slow
+// 空頭排列：快 < 中 < 慢
+bearish_alignment = ema_fast < ema_mid and ema_mid < ema_slow
+
+// --- 進場與出場訊號 ---
+// 進場：排列剛形成時
+long_condition  = bullish_alignment and not bullish_alignment[1]
+short_condition = bearish_alignment and not bearish_alignment[1]
+
+// 出場：只要快線越過中線，即視為趨勢轉弱或反轉
+exit_long_condition  = ema_fast < ema_mid
+exit_short_condition = ema_fast > ema_mid
+
+// --- 執行交易 ---
+// 多單執行
+if (long_condition)
+    strategy.entry("三刀流-多", strategy.long, comment="三刀開路-多")
+
+if (strategy.position_size > 0 and exit_long_condition)
+    strategy.close("三刀流-多", comment="趨勢破位-平多")
+
+// 空單執行
+if (short_condition)
+    strategy.entry("三刀流-空", strategy.short, comment="三刀開路-空")
+
+if (strategy.position_size < 0 and exit_short_condition)
+    strategy.close("三刀流-空", comment="趨勢破位-平空")
+
+// --- 圖表視覺化 ---
+plot(ema_fast, color=color.new(color.yellow, 0), title="快線 (EMA 8)", linewidth=2)
+plot(ema_mid,  color=color.new(color.orange, 0), title="中線 (EMA 15)", linewidth=2)
+plot(ema_slow, color=color.new(color.red, 0),    title="慢線 (EMA 30)", linewidth=2)
+
+// 背景顏色填充
+fill_color = bullish_alignment ? color.new(color.green, 90) : bearish_alignment ? color.new(color.red, 90) : na
+bgcolor(fill_color, title="趨勢背景")
+
+// 繪製進場標籤
+plotshape(long_condition,  style=shape.triangleup,   location=location.belowbar, color=color.green, size=size.small, title="進場-多")
+plotshape(short_condition, style=shape.triangledown, location=location.abovebar, color=color.red,   size=size.small, title="進場-空")
+
+// --- 警報設定 ---
+alertcondition(long_condition,  title="三刀流多頭進場", message="黃金 1H 多頭排列形成，建議做多")
+alertcondition(short_condition, title="三刀流空頭進場", message="黃金 1H 空頭排列形成，建議做空")
